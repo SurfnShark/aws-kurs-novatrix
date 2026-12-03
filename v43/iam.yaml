@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Novatrix v43 IAM lab
+
+Resources:
+  Documents:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  Operations:
+    Type: AWS::IAM::Group
+    Properties:
+      Path: /novatrix/v43/
+      Policies:
+        - PolicyName: ReadInstanceStatus
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ec2:DescribeInstanceStatus
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+
+  Development:
+    Type: AWS::IAM::Group
+    Properties:
+      Path: /novatrix/v43/
+      Policies:
+        - PolicyName: ReadDevelopmentFile
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Documents.Arn}/development/preview.txt'
+
+  OperationsTestIdentity:
+    Type: AWS::IAM::User
+    Properties:
+      Path: /novatrix/v43/
+      Groups:
+        - !Ref Operations
+
+  DevelopmentTestIdentity:
+    Type: AWS::IAM::User
+    Properties:
+      Path: /novatrix/v43/
+      Groups:
+        - !Ref Development
+
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /novatrix/v43/
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service: lambda.amazonaws.com
+      Policies:
+        - PolicyName: ReadInternalStatus
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Documents.Arn}/internal/status.txt'
+
+  StatusFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 5
+      MemorySize: 128
+      Role: !GetAtt LambdaRole.Arn
+      Environment:
+        Variables:
+          BUCKET: !Ref Documents
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+
+          s3 = boto3.client("s3")
+
+          def handler(event, context):
+              response = s3.get_object(
+                  Bucket=os.environ["BUCKET"],
+                  Key="internal/status.txt",
+              )
+              status = response["Body"].read().decode("utf-8").strip()
+              return {"status": status}
+
+  Ec2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /novatrix/v43/
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service: ec2.amazonaws.com
+      Policies:
+        - PolicyName: ReadPreviewAndInvokeStatus
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Documents.Arn}/development/preview.txt'
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt StatusFunction.Arn
+
+  Ec2Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Path: /novatrix/v43/
+      Roles:
+        - !Ref Ec2Role
+
+Outputs:
+  BucketName:
+    Value: !Ref Documents
+  FunctionArn:
+    Value: !GetAtt StatusFunction.Arn
+  InstanceProfileName:
+    Value: !Ref Ec2Profile
+  Ec2RoleArn:
+    Value: !GetAtt Ec2Role.Arn
+  LambdaRoleArn:
+    Value: !GetAtt LambdaRole.Arn
+  OperationsUserArn:
+    Value: !GetAtt OperationsTestIdentity.Arn
+  DevelopmentUserArn:
+    Value: !GetAtt DevelopmentTestIdentity.Arn
