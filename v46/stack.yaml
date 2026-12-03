@@ -1,0 +1,61 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Novatrix v46 full WordPress environment
+
+Parameters:
+  AdminCidr:
+    Type: String
+    AllowedPattern: '(\d{1,3}\.){3}\d{1,3}/32'
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+  DatabasePassword:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[a-f0-9]{40}'
+  DatabaseClass:
+    Type: String
+    Default: db.t4g.micro
+    AllowedValues: [db.t4g.micro, db.t3.micro]
+
+Resources:
+  Network:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ../v44/network.yaml
+      Parameters:
+        AdminCidr: !Ref AdminCidr
+        KeyName: !Ref KeyName
+        CreateWeb: 'false'
+
+  StorageAndWeb:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ../v45/storage.yaml
+      Parameters:
+        VpcId: !GetAtt Network.Outputs.VpcId
+        KeyName: !Ref KeyName
+        PublicSubnetId: !GetAtt Network.Outputs.PublicSubnetId
+        PublicRoutesId: !GetAtt Network.Outputs.PublicRoutesId
+        PublicAclId: !GetAtt Network.Outputs.PublicAclId
+        PrivateAclId: !GetAtt Network.Outputs.PrivateAclId
+        PrivateSubnetIds: !Join
+          - ','
+          - - !GetAtt Network.Outputs.PrivateSubnetAId
+            - !GetAtt Network.Outputs.PrivateSubnetBId
+        WebSecurityGroupId: !GetAtt Network.Outputs.WebSecurityGroupId
+        DatabaseClass: !Ref DatabaseClass
+        DatabasePassword: !Ref DatabasePassword
+        BackupClassification: Internal
+
+Outputs:
+  VpcId:
+    Value: !GetAtt Network.Outputs.VpcId
+  WebInstanceId:
+    Value: !GetAtt StorageAndWeb.Outputs.WebInstanceId
+  DatabaseId:
+    Value: !GetAtt StorageAndWeb.Outputs.DatabaseId
+  DatabaseHost:
+    Value: !GetAtt StorageAndWeb.Outputs.DatabaseHost
+  FileSystemId:
+    Value: !GetAtt StorageAndWeb.Outputs.FileSystemId
+  BackupBucket:
+    Value: !GetAtt StorageAndWeb.Outputs.BackupBucket

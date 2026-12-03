@@ -22,9 +22,20 @@ Parameters:
     Type: String
     NoEcho: true
     AllowedPattern: '[a-f0-9]{40}'
+  DatabaseClass:
+    Type: String
+    Default: db.t4g.micro
+    AllowedValues: [db.t4g.micro, db.t3.micro]
+  BackupClassification:
+    Type: String
+    Default: ''
+    AllowedValues: ['', Internal, Restricted]
   ImageId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  TagBackups: !Not [!Equals [!Ref BackupClassification, '']]
 
 Resources:
   StorageClients:
@@ -144,7 +155,7 @@ Resources:
     Properties:
       Engine: mariadb
       EngineVersion: '10.11.19'
-      DBInstanceClass: db.t4g.micro
+      DBInstanceClass: !Ref DatabaseClass
       AllocatedStorage: '20'
       StorageType: gp3
       StorageEncrypted: true
@@ -190,6 +201,10 @@ Resources:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     Properties:
+      Tags: !If
+        - TagBackups
+        - [{Key: DataClassification, Value: !Ref BackupClassification}]
+        - !Ref AWS::NoValue
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}

@@ -9,9 +9,17 @@ Parameters:
     Type: AWS::EC2::KeyPair::KeyName
   InstanceProfileName:
     Type: String
+    Default: ''
+  CreateWeb:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
   ImageId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  DeployWeb: !Equals [!Ref CreateWeb, 'true']
 
 Resources:
   Vpc:
@@ -208,6 +216,7 @@ Resources:
 
   Web:
     Type: AWS::EC2::Instance
+    Condition: DeployWeb
     DependsOn:
       - PublicInternetRoute
       - PublicRouteAssociation
@@ -275,4 +284,5 @@ Outputs:
   WebSecurityGroupId:
     Value: !Ref WebSecurityGroup
   WebInstanceId:
+    Condition: DeployWeb
     Value: !Ref Web
