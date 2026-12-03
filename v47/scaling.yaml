@@ -1,0 +1,333 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Novatrix v47 lab with an ALB and Auto Scaling in two zones
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet::Id
+  PublicRouteTableId:
+    Type: String
+  PublicAclId:
+    Type: String
+  PrivateAclId:
+    Type: String
+  FileSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  StorageClientGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  FileSystemId:
+    Type: String
+  ClientCidr:
+    Type: String
+    AllowedPattern: '(\d{1,3}\.){3}\d{1,3}/32'
+  EnableFleet:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  EnableTracking:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  RequestsPerTarget:
+    Type: Number
+    Default: 60
+    MinValue: 30
+  ImageId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  FleetEnabled: !Equals [!Ref EnableFleet, 'true']
+  TrackingEnabled: !Equals [!Ref EnableTracking, 'true']
+
+Resources:
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: 10.0.3.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+
+  PublicRouteB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTableId
+
+  PublicAclB:
+    Type: AWS::EC2::SubnetNetworkAclAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      NetworkAclId: !Ref PublicAclId
+
+  LocalWebResponses:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref PublicAclId
+      RuleNumber: 170
+      Protocol: 6
+      RuleAction: allow
+      CidrBlock: 10.0.0.0/16
+      PortRange: {From: 1024, To: 65535}
+
+  PublicFileB:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref PublicAclId
+      RuleNumber: 180
+      Protocol: 6
+      RuleAction: allow
+      Egress: true
+      CidrBlock: 10.0.4.0/24
+      PortRange: {From: 2049, To: 2049}
+
+  PrivateDatabaseFromB:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref PrivateAclId
+      RuleNumber: 120
+      Protocol: 6
+      RuleAction: allow
+      CidrBlock: 10.0.3.0/24
+      PortRange: {From: 3306, To: 3306}
+
+  PrivateFileFromB:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref PrivateAclId
+      RuleNumber: 130
+      Protocol: 6
+      RuleAction: allow
+      CidrBlock: 10.0.3.0/24
+      PortRange: {From: 2049, To: 2049}
+
+  PrivateResponsesToB:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref PrivateAclId
+      RuleNumber: 110
+      Protocol: 6
+      RuleAction: allow
+      Egress: true
+      CidrBlock: 10.0.3.0/24
+      PortRange: {From: 32768, To: 60999}
+
+  StorageClientFileB:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref StorageClientGroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      CidrIp: 10.0.4.0/24
+
+  MountTargetB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystemId
+      SubnetId: !Ref PrivateSubnetB
+      SecurityGroups: [!Ref FileSecurityGroupId]
+
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lab clients to the ALB and ALB to web targets
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref ClientCidr}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 10.0.1.0/24}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 10.0.3.0/24}
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: WordPress web requests from the ALB only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: MountSharedWordPress
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite']
+                Resource: !Sub 'arn:${AWS::Partition}:elasticfilesystem:${AWS::Region}:${AWS::AccountId}:file-system/${FileSystemId}'
+
+  AppProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref AppRole]
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: [PublicRouteB, PublicAclB]
+    Properties:
+      Scheme: internet-facing
+      Type: application
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 80
+      HealthCheckPath: /healthz.php
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Matcher: {HttpCode: '200'}
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: '15'}
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  BlockAdministration:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref Listener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          Values: ['/wp-admin*', '/wp-login.php', '/xmlrpc.php']
+      Actions:
+        - Type: fixed-response
+          FixedResponseConfig: {StatusCode: '403', ContentType: text/plain}
+
+  WebLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImageId
+        InstanceType: t3.micro
+        CreditSpecification: {CpuCredits: standard}
+        MetadataOptions: {HttpTokens: required}
+        IamInstanceProfile: {Name: !Ref AppProfile}
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {VolumeType: gp3, VolumeSize: 8, Encrypted: true, DeleteOnTermination: true}
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            Groups: [!Ref AppSecurityGroup, !Ref StorageClientGroupId]
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            dnf install -y httpd php8.3 php8.3-fpm php8.3-mysqlnd \
+                php8.3-gd php8.3-mbstring php8.3-xml php8.3-zip amazon-efs-utils
+            install -d -m 755 /var/www/html /etc/novatrix-v47
+            curl --retry 5 -fsSLo /etc/novatrix-v47/rds-ca.pem \
+                https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+            cat /etc/pki/tls/certs/ca-bundle.crt /etc/novatrix-v47/rds-ca.pem \
+                > /etc/novatrix-v47/php-ca.pem
+            printf '%s\n' 'openssl.cafile=/etc/novatrix-v47/php-ca.pem' \
+                > /etc/php.d/99-novatrix-ca.ini
+            printf '%s:/ /var/www/html efs _netdev,tls,iam,noresvport 0 0\n' \
+                '${FileSystemId}' >> /etc/fstab
+            for attempt in {1..18}; do
+                if timeout 20 mount /var/www/html; then break; fi
+                sleep 5
+            done
+            mountpoint -q /var/www/html
+            install -d /etc/systemd/system/httpd.service.d
+            printf '%s\n' '[Unit]' 'RequiresMountsFor=/var/www/html' \
+                > /etc/systemd/system/httpd.service.d/efs.conf
+            cat > /etc/httpd/conf.d/novatrix.conf <<'APACHE'
+            <Directory /var/www/html>
+                Options -Indexes
+                AllowOverride None
+            </Directory>
+            <Files "wp-config.php">
+                Require all denied
+            </Files>
+            APACHE
+            systemctl daemon-reload
+            httpd -t
+            systemctl enable --now php-fpm httpd
+
+  WebFleet:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn:
+      - Listener
+      - MountTargetB
+      - StorageClientFileB
+      - PublicFileB
+      - PrivateFileFromB
+      - PrivateDatabaseFromB
+      - PrivateResponsesToB
+      - LocalWebResponses
+    Properties:
+      VPCZoneIdentifier: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      MinSize: !If [FleetEnabled, '2', '0']
+      DesiredCapacity: !If [FleetEnabled, '2', '0']
+      MaxSize: '3'
+      DefaultInstanceWarmup: 60
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      MetricsCollection:
+        - Granularity: 1Minute
+          Metrics: [GroupDesiredCapacity, GroupInServiceInstances]
+      TargetGroupARNs: [!Ref TargetGroup]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref WebLaunchTemplate
+        Version: !GetAtt WebLaunchTemplate.LatestVersionNumber
+      Tags:
+        - {Key: Name, Value: novatrix-web-v47, PropagateAtLaunch: true}
+
+  RequestScaling:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Condition: TrackingEnabled
+    DependsOn: [Listener, WebFleet]
+    Properties:
+      AutoScalingGroupName: !Ref WebFleet
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        TargetValue: !Ref RequestsPerTarget
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ALBRequestCountPerTarget
+          ResourceLabel: !Join
+            - '/'
+            - - !GetAtt LoadBalancer.LoadBalancerFullName
+              - !GetAtt TargetGroup.TargetGroupFullName
+
+Outputs:
+  LoadBalancerDns:
+    Value: !GetAtt LoadBalancer.DNSName
+  LoadBalancerArn:
+    Value: !Ref LoadBalancer
+  TargetGroupArn:
+    Value: !Ref TargetGroup
+  AutoScalingGroupName:
+    Value: !Ref WebFleet
