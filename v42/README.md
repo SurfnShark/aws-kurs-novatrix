@@ -1,23 +1,24 @@
-# Vecka 42 – Compute och kom igång
+# Vecka 42. Compute och kom igång
 
-Lösningen startar en Amazon Linux 2023-instans åt Novatrix AB. AWS CLI skapar instansen och dess security group. Vid första uppstarten installerar EC2 user data Apache och skriver webbsidan. När skriptet är klart kan du öppna sidan via instansens publika IPv4-adress.
+AWS CLI startar en instans med Amazon Linux 2023 och skapar en säkerhetsgrupp. Vid första uppstarten installerar EC2 user data Apache och skapar webbsidan. När skriptet är klart går sidan att öppna via instansens publika IP.
 
-## 1. Förbered repo, konto och budget
+[Öppna redovisningen för uppgift 1](AWS-Uppgift-1-Redovisning.pdf)
 
-1. Lägg filerna i ditt publika kursrepo. Fyll i ditt namn i repots README. Om du redan har en README, lägg till länken för vecka 42 i den.
-2. Kontrollera AWS-kontots plan och kreditstatus. Standardregionen för skriptet är Europe (Stockholm), `eu-north-1`. I regionen behövs ett standardsubnät med publik IPv4 och ett EC2 key pair.
-3. I **Billing and Cost Management → Budgets** skapar du en **månatlig kostnadsbudget**. Labbets exempel använder 10 USD. Sätt ett e-postlarm för faktisk kostnad vid exempelvis 80 % och ett för prognostiserad kostnad vid exempelvis 100 %. Spara en skärmbild av båda trösklarna och dölj e-postadressen i den publika dokumentationen. Budgetlarm kan dröja och fungerar som aviseringar.
-4. I **EC2 → Key Pairs** skapar du ett key pair i Stockholm, till exempel `novatrix-v42`. Spara den privata `.pem`-filen på din dator, utanför repot. Behåll nyckeln lokalt för SSH.
+## 1. Förbered konto och budget
+
+1. Kontrollera att kontot har aktiv Free plan och krediter kvar. Skriptet använder Stockholm (`eu-north-1`). Där behövs ett standardsubnät med publik IPv4 och ett nyckelpar för EC2.
+2. Skapa en månadsbudget på 10 USD i **Billing and Cost Management → Budgets**. Lägg till larm för faktisk kostnad över 80 procent och prognostiserad kostnad över 100 procent. Bekräfta adressen via mejlet från AWS och kontrollera att mottagaren visas som **Verified**.
+3. Skapa ett nyckelpar i **EC2 → Key Pairs** i Stockholm. Ett exempel på namn är `novatrix-v42`. Spara den privata nyckeln lokalt utanför repot.
 
 ## 2. Driftsätt från AWS CloudShell
 
-Från PowerShell på datorn du ska ansluta från kan du slå upp din aktuella publika IPv4-adress:
+Kör detta i PowerShell för att se den publika IP som datorn använder.
 
 ```powershell
 curl.exe -4 -s https://checkip.amazonaws.com
 ```
 
-Klona repot i CloudShell. Byt ut platshållarna mot repots riktiga adress, namnet på nyckeln i EC2 och datorns publika IPv4-adress.
+Klona repot i CloudShell. Ange repots adress, namnet på nyckelparet och datorns publika IP.
 
 ```bash
 git clone DIN_REPO_URL aws-kurs
@@ -25,7 +26,7 @@ cd aws-kurs
 bash v42/deploy.sh DITT_NYCKELNAMN DIN_PUBLIKA_IPV4/32
 ```
 
-Skriptet skriver ut security group, instans-ID och webbadress. Det använder `t3.micro` och AWS offentliga AMI-referens för Amazon Linux 2023 på x86-64. Det ställer in SSH på port 22 från din IP och publik HTTP på port 80. Instansen använder IMDSv2 och standardläget för CPU-krediter. `user-data.sh` körs som root vid första uppstarten och aktiverar Apache även för framtida omstarter.
+Skriptet verifierar först att kontot har aktiv Free plan och krediter kvar. Om kontrollen misslyckas avbryts skriptet innan någon resurs skapas. Skriptet använder `t3.micro` och hämtar en offentlig AMI för Amazon Linux 2023 på x86-64. Port 80 är öppen för HTTP. Port 22 tillåter SSH från din IP. Instansen använder IMDSv2 och standardläget för CPU krediter. `user-data.sh` körs som root vid första uppstarten och aktiverar Apache för framtida omstarter.
 
 ## 3. Verifiera och samla bevis
 
@@ -36,7 +37,7 @@ curl.exe -i http://INSTANSENS_PUBLIKA_IPV4/
 ssh -i "SÖKVÄG_TILL_NYCKEL.pem" ec2-user@INSTANSENS_PUBLIKA_IPV4
 ```
 
-Kör sedan på instansen:
+Kör sedan följande på instansen.
 
 ```bash
 sudo cloud-init status --wait
@@ -49,20 +50,20 @@ Förväntade resultat är `status: done`, `active`, `enabled` och HTML med rubri
 
 | Delmoment | Dokumentera ditt faktiska resultat |
 |---|---|
-| Kursrepo | Publik GitHub-länk, veckans README och commit med båda skripten |
+| Kursrepo | Publik länk till GitHub och en revision med båda skripten |
 | EC2 | Körande instans, instanstyp, region och security group |
-| SSH och Apache | SSH-anslutning och status från `cloud-init` och `systemctl` |
-| Webbsida | Webbläsarbild av Novatrix-sidan på den publika adressen och HTTP 200 |
+| SSH och Apache | Anslutning via SSH och status från `cloud-init` och `systemctl` |
+| Webbsida | Bild av Novatrix på den publika adressen och HTTP 200 |
 | Budget | Månatligt belopp, trösklar för faktisk och prognostiserad kostnad |
-| VG | Kommandot som skapade instansen, båda skripten, och bevis på att den nya instansen blev webbklar utan manuell installation |
+| VG | Kommandot som startade instansen och bevis på att båda skripten gjorde sidan tillgänglig |
 
-## 4. Återskapa och lämna in
+## 4. Återskapa och dokumentera
 
-En annan person kan klona repot i sitt AWS-konto, använda sitt eget key pair och sin egen SSH-IP och köra samma kommandon. Ange region, AMI-ID och den commit du testade i rapporten. Den publika adressen skapas av AWS och kan ändras.
+Klona repot och kör samma kommandon med ett eget konto och nyckelpar. Ange regionen, AMI och den revision som användes i testet. Den publika adressen tilldelas av AWS och kan ändras.
 
-Om körningen avbryts efter att security group har skapats, kontrollera först under EC2 om en `novatrix-web` redan skapades. För en ny körning i samma VPC behöver du först städa resurserna från det försöket. Ta bara bort den verifierade labbinstansen och dess dedikerade grupp. Kontrollera att instansen är terminerad innan du tar bort gruppen. Om du vill bygga vidare på instansen i vecka 43 kan du stoppa den efter verifieringen och kontrollera den nya publika IP-adressen när du startar den igen.
+Om skriptet avbryts efter att säkerhetsgruppen skapats kan du kontrollera om `novatrix-web` finns i EC2. Inför en ny körning i samma VPC behöver du städa resurserna från det försöket. Ta bara bort testinstansen och gruppen som hör till den. Vänta tills instansen är terminerad innan du tar bort gruppen. Om miljön ska återanvändas kan instansen stoppas efter verifieringen.
 
-Lämna in en PDF i Classroom. Lägg länken till ditt publika repo på första sidan och redovisa verifieringen med dina egna skärmbilder. Skriv kod och kommandon som kopierbar text i monospace.
+Spara repolänken och testresultaten i din dokumentation. Lägg till skärmbilder från webbplatsen och AWS Budgets. Skriv kod och kommandon som kopierbar text i monospace.
 
 - [Amazon Linux 2023 på EC2](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html)
 - [EC2 user data](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html)

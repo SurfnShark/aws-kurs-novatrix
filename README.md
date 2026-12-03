@@ -1,5 +1,3 @@
-# Amazon Web Services – Novatrix AB
+# Amazon Web Services för Novatrix AB
 
-**Namn:** SurfnShark
-
-- [Vecka 42 – Compute och kom igång](v42/README.md)
+- [Vecka 42. Compute och kom igång](v42/README.md)

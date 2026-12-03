@@ -17,6 +17,13 @@ aws_in_region() {
     aws --region "$region" "$@"
 }
 
+if ! active_free_plan=$(aws --region us-east-1 freetier get-account-plan-state \
+    --query 'accountPlanType == `"FREE"` && accountPlanStatus == `"ACTIVE"` && accountPlanRemainingCredits.amount > `0`' \
+    --output json) || [[ "$active_free_plan" != true ]]; then
+    printf 'Avbryter: kan inte bekräfta en aktiv AWS Free plan med kvarvarande krediter.\n' >&2
+    exit 1
+fi
+
 # Kontrollera förutsättningarna innan vi skapar något.
 aws_in_region ec2 describe-key-pairs --key-names "$key_name" >/dev/null
 subnet_id=$(aws_in_region ec2 describe-subnets \
