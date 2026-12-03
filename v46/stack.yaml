@@ -44,7 +44,7 @@ Resources:
         WebSecurityGroupId: !GetAtt Network.Outputs.WebSecurityGroupId
         DatabaseClass: !Ref DatabaseClass
         DatabasePassword: !Ref DatabasePassword
-        BackupClassification: Internal
+        BackupClassification: Restricted
 
 Outputs:
   VpcId:
